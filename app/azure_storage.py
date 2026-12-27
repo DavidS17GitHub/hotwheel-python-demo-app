@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
-from azure.core.exceptions import ResourceExistsError
+from azure.core.exceptions import ResourceExistsError, ResourceNotFoundError
 from azure.storage.blob import (
     BlobSasPermissions,
     BlobServiceClient,
@@ -90,6 +90,21 @@ def get_image_url(blob_url: str | None) -> str | None:
         expiry=datetime.now(timezone.utc) + timedelta(hours=1),
     )
     return f"{blob_url}?{sas}"
+
+
+def download_image(blob_url: str):
+    """Return (chunk iterator, content type) for a stored image, or None."""
+    client = get_blob_service_client()
+    blob_name = _blob_name(blob_url)
+    if client is None or not blob_name:
+        return None
+
+    container = get_settings().azure_storage_container_name
+    try:
+        stream = client.get_blob_client(container, blob_name).download_blob()
+    except ResourceNotFoundError:
+        return None
+    return stream.chunks(), stream.properties.content_settings.content_type
 
 
 def delete_image(blob_url: str) -> bool:

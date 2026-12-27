@@ -19,6 +19,15 @@ A FastAPI web application to manage your Hot Wheels collection with PostgreSQL a
 
 ## Setup
 
+### Ubuntu / Debian: install system packages first
+
+Ubuntu does not include `venv` support by default:
+
+```bash
+sudo apt update
+sudo apt install -y python3-venv python3-pip git curl
+```
+
 ### 1. Clone the repository
 
 ```bash
@@ -28,13 +37,21 @@ cd hotwheel-python-demo-app
 
 ### 2. Create a virtual environment
 
+Linux/macOS:
+
 ```bash
-python -m venv venv
-# Windows
-venv\Scripts\activate
-# macOS/Linux
+python3 -m venv venv
 source venv/bin/activate
 ```
+
+Windows:
+
+```bash
+python -m venv venv
+venv\Scripts\activate
+```
+
+If you see `ensurepip is not available`, install the system packages above, then run `rm -rf venv` and create the environment again.
 
 ### 3. Install dependencies
 
@@ -48,7 +65,17 @@ Choose **one** of the two options.
 
 #### Option A: Local PostgreSQL
 
-Make sure the PostgreSQL service is running, then run this in `psql` or pgAdmin:
+On Ubuntu, install PostgreSQL, set a password and create the database:
+
+```bash
+sudo apt install -y postgresql
+sudo -u postgres psql -c "ALTER USER postgres PASSWORD '<password>';"
+sudo -u postgres createdb hotwheels
+```
+
+A local database is only for a single instance; use Option B when running several.
+
+On Windows or macOS, make sure the PostgreSQL service is running, then run this in `psql` or pgAdmin:
 
 ```sql
 CREATE DATABASE hotwheels;
@@ -58,12 +85,14 @@ CREATE DATABASE hotwheels;
 
 These resources can incur charges. Replace the `<...>` values; server and storage account names must be globally unique (storage names allow only lowercase letters and numbers).
 
+On Ubuntu, install the Azure CLI with `curl -sL https://aka.ms/InstallAzureCLIDeb | sudo bash`. On a server without a browser, sign in with `az login --use-device-code` instead of `az login`. To find your public IP, run `curl -4 ifconfig.me`.
+
 ```bash
 az login
 az group create --name rg-hotwheels --location eastus
 
-# PostgreSQL flexible server, reachable from your public IP
-az postgres flexible-server create --resource-group rg-hotwheels --name <server-name> --location eastus --admin-user hwadmin --admin-password "<password>" --tier Burstable --sku-name Standard_B1ms --public-access <your-public-ip>
+# PostgreSQL flexible server, reachable from your public IP. If your subscription is not allowed to provision in this region, try another
+az postgres flexible-server create --resource-group rg-hotwheels --name <server-name> --location eastus2 --admin-user hwadmin --admin-password "<password>" --tier Burstable --sku-name Standard_B1ms --public-access <your-public-ip>
 az postgres flexible-server db create --resource-group rg-hotwheels --server-name <server-name> --name hotwheels
 
 # Storage account
@@ -84,7 +113,7 @@ copy .env.example .env
 cp .env.example .env
 ```
 
-Edit `.env`:
+Edit `.env` (on Ubuntu: `nano .env`):
 
 | Variable | Value |
 |----------|-------|
@@ -107,6 +136,31 @@ uvicorn main:app --reload
 ```
 
 Open **http://localhost:8000** (interactive API docs are at `/docs`). Tables are created automatically on startup.
+
+**On an Azure VM**, listen on all network interfaces so the app can be reached from outside:
+
+```bash
+uvicorn main:app --host 0.0.0.0 --port 8000
+```
+
+Then allow port 8000 (run this wherever you are signed in to the Azure CLI) and open `http://<vm-public-ip>:8000`:
+
+```bash
+az vm open-port --resource-group <vm-resource-group> --name <vm-name> --port 8000
+```
+
+This opens the port to the whole internet, and the app has no authentication, so close it after the demo. The app stops when you close the SSH session.
+
+## Private storage (private endpoint)
+
+If the storage account has public network access disabled:
+
+1. Without a private DNS zone, map the account name to the endpoint IP on every VM. Keep the normal connection string: using the IP in it fails certificate validation.
+   ```bash
+   echo "<private-endpoint-ip> <storageaccount>.blob.core.windows.net" | sudo tee -a /etc/hosts
+   ```
+2. Add `IMAGE_PROXY=true` to `.env`. Browsers cannot reach the account, so the app fetches the images and serves them from `/api/hotwheels/{id}/image`.
+3. Restart the app.
 
 ## Troubleshooting
 

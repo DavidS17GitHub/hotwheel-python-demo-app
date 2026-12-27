@@ -1,16 +1,19 @@
 """API routes for Hot Wheels CRUD operations."""
 
 import logging
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, Query
+from fastapi.responses import StreamingResponse
 from sqlalchemy import not_, or_
 from sqlalchemy.orm import Session
 from typing import Optional
 
+from app.config import get_settings
 from app.database import get_db
 from app.models import HotWheel
 from app.schemas import HotWheelResponse, HotWheelListResponse
-from app.azure_storage import upload_image, get_image_url, delete_image
+from app.azure_storage import upload_image, get_image_url, download_image, delete_image
 
 logger = logging.getLogger(__name__)
 
@@ -28,6 +31,19 @@ def _save_image(image: Optional[UploadFile]) -> Optional[str]:
         raise HTTPException(status_code=502, detail="Image upload to Azure Storage failed") from exc
 
 
+# Only these are served as images; anything else is sent as a plain download
+SAFE_IMAGE_TYPES = {"image/jpeg", "image/png", "image/gif", "image/webp", "image/avif"}
+
+
+def _public_image_url(hw: HotWheel) -> Optional[str]:
+    """The URL the browser should use: through this app, or straight to storage."""
+    if hw.image_url and get_settings().image_proxy:
+        # The blob name in the query string changes when the image is replaced
+        version = quote(hw.image_url.rsplit("/", 1)[-1])
+        return f"{router.prefix}/{hw.id}/image?v={version}"
+    return get_image_url(hw.image_url)
+
+
 def _model_to_response(hw: HotWheel) -> HotWheelResponse:
     return HotWheelResponse(
         id=hw.id,
@@ -40,7 +56,7 @@ def _model_to_response(hw: HotWheel) -> HotWheelResponse:
         purchase_price=hw.purchase_price,
         current_value=hw.current_value,
         notes=hw.notes,
-        image_url=get_image_url(hw.image_url),
+        image_url=_public_image_url(hw),
         created_at=hw.created_at,
         updated_at=hw.updated_at,
     )
@@ -79,6 +95,26 @@ def get_hotwheel(item_id: int, db: Session = Depends(get_db)):
     if not hw:
         raise HTTPException(status_code=404, detail="Hot Wheel not found")
     return _model_to_response(hw)
+
+
+@router.get("/{item_id}/image")
+def get_hotwheel_image(item_id: int, db: Session = Depends(get_db)):
+    """Stream a car's image from storage, for when the browser cannot reach it."""
+    hw = db.query(HotWheel).filter(HotWheel.id == item_id).first()
+    if not hw or not hw.image_url:
+        raise HTTPException(status_code=404, detail="Image not found")
+    try:
+        image = download_image(hw.image_url)
+    except Exception as exc:
+        logger.exception("Image download failed")
+        raise HTTPException(status_code=502, detail="Image download from Azure Storage failed") from exc
+    if image is None:
+        raise HTTPException(status_code=404, detail="Image not found")
+
+    chunks, content_type = image
+    if content_type not in SAFE_IMAGE_TYPES:
+        content_type = "application/octet-stream"
+    return StreamingResponse(chunks, media_type=content_type, headers={"X-Content-Type-Options": "nosniff"})
 
 
 @router.post("", response_model=HotWheelResponse, status_code=201)

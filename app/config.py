@@ -20,6 +20,8 @@ class Settings(BaseSettings):
     # Azure Blob Storage
     azure_storage_connection_string: str = ""
     azure_storage_container_name: str = "hotwheels-images"
+    # Serve images through the app, for storage the browser cannot reach
+    image_proxy: bool = False
 
     # App
     instance_name: str = ""  # shown in the UI; defaults to the hostname
