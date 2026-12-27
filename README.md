@@ -12,9 +12,10 @@ A FastAPI web application to manage your Hot Wheels collection with PostgreSQL a
 
 ## Prerequisites
 
-- Python 3.10+
-- PostgreSQL
+- Python 3.10 to 3.13 (the pinned packages predate newer versions)
+- PostgreSQL, either local or Azure Database for PostgreSQL
 - Azure Storage account (optional, for image uploads)
+- Azure CLI (optional, to create the Azure resources below)
 
 ## Setup
 
@@ -41,39 +42,63 @@ source venv/bin/activate
 pip install -r requirements.txt
 ```
 
-### 4. Configure environment variables
+### 4. Create the database (and storage)
 
-Copy the `.env` file and update it with your credentials:
+Choose **one** of the two options.
 
-```bash
-cp .env.example .env   # if you have an example file, otherwise create .env manually
-```
+#### Option A: Local PostgreSQL
 
-Edit `.env` with your settings:
-
-```env
-# PostgreSQL
-DB_HOST=localhost
-DB_PORT=5432
-DB_NAME=hotwheels
-DB_USER=postgres
-DB_PASSWORD=your_password_here
-
-# Azure Blob Storage (optional)
-AZURE_STORAGE_CONNECTION_STRING=DefaultEndpointsProtocol=https;AccountName=youraccount;AccountKey=yourkey;EndpointSuffix=core.windows.net
-AZURE_STORAGE_CONTAINER_NAME=hotwheels-images
-
-# App Settings
-SECRET_KEY=your-secret-key-change-in-production
-```
-
-### 5. Create the PostgreSQL database
+Make sure the PostgreSQL service is running, then run this in `psql` or pgAdmin:
 
 ```sql
 CREATE DATABASE hotwheels;
 ```
 
-Tables are created automatically on startup by SQLAlchemy.
+#### Option B: Azure
+
+These resources can incur charges. Replace the `<...>` values; server and storage account names must be globally unique (storage names allow only lowercase letters and numbers).
+
+```bash
+az login
+az group create --name rg-hotwheels --location eastus
+
+# PostgreSQL flexible server, reachable from your public IP
+az postgres flexible-server create --resource-group rg-hotwheels --name <server-name> --location eastus --admin-user hwadmin --admin-password "<password>" --tier Burstable --sku-name Standard_B1ms --public-access <your-public-ip>
+az postgres flexible-server db create --resource-group rg-hotwheels --server-name <server-name> --name hotwheels
+
+# Storage account
+az storage account create --resource-group rg-hotwheels --name <storageaccount> --sku Standard_LRS
+az storage account show-connection-string --resource-group rg-hotwheels --name <storageaccount> --query connectionString --output tsv
+```
+
+When you are done with the demo, delete everything with `az group delete --name rg-hotwheels`.
+
+### 5. Configure environment variables
+
+Copy the example file:
+
+```bash
+# Windows
+copy .env.example .env
+# macOS/Linux
+cp .env.example .env
+```
+
+Edit `.env`:
+
+| Variable | Value |
+|----------|-------|
+| `DB_HOST` | `localhost`, or `<server-name>.postgres.database.azure.com` |
+| `DB_PORT` | `5432` |
+| `DB_NAME` | `hotwheels` |
+| `DB_USER` | `postgres` locally, or `hwadmin` on Azure |
+| `DB_PASSWORD` | Your database password |
+| `AZURE_STORAGE_CONNECTION_STRING` | Output of the last command in Option B, or empty |
+| `AZURE_STORAGE_CONTAINER_NAME` | `hotwheels-images` |
+
+Without a connection string the app still works, but selected images are not saved.
+
+The container is created automatically on the first upload and stays **private**. The app gives the browser read-only SAS links that expire after 1 hour (reload the page to get new ones). This requires a connection string containing an account key.
 
 ### 6. Run the application
 
@@ -81,7 +106,16 @@ Tables are created automatically on startup by SQLAlchemy.
 uvicorn main:app --reload
 ```
 
-The app will be available at **http://localhost:8000**.
+Open **http://localhost:8000** (interactive API docs are at `/docs`). Tables are created automatically on startup.
+
+## Troubleshooting
+
+| Problem | Check |
+|---------|-------|
+| Startup fails with `OperationalError` | PostgreSQL is running, the database exists, and the `.env` values are correct. On Azure, your current IP must be allowed by the server firewall. |
+| "Image upload to Azure Storage failed" (502) | The connection string is correct; the server log shows the Azure error. |
+
+This is a demo: it has no authentication, so don't expose it publicly as is.
 
 ## API Endpoints
 
@@ -89,11 +123,11 @@ The app will be available at **http://localhost:8000**.
 |--------|----------|-------------|
 | `GET` | `/` | Web UI (Hot Wheels collection page) |
 | `GET` | `/health` | Health check |
-| `GET` | `/api/hotwheels` | List all cars (supports `?search=` and `?treasure_hunt=`) |
+| `GET` | `/api/hotwheels` | List all cars (supports `?search=` and `?treasure_hunt=`; `true` includes Super Treasure Hunts) |
 | `GET` | `/api/hotwheels/{id}` | Get a single car |
 | `POST` | `/api/hotwheels` | Create a new car (multipart form) |
-| `PUT` | `/api/hotwheels/{id}` | Update a car (multipart form) |
-| `DELETE` | `/api/hotwheels/{id}` | Delete a car |
+| `PUT` | `/api/hotwheels/{id}` | Replace a car's details (multipart form; omitted fields are cleared, image is kept) |
+| `DELETE` | `/api/hotwheels/{id}` | Delete a car and its image |
 
 ## Project Structure
 
@@ -111,6 +145,7 @@ The app will be available at **http://localhost:8000**.
 │   ├── database.py           # SQLAlchemy engine & session
 │   ├── models.py             # SQLAlchemy models
 │   └── schemas.py            # Pydantic schemas
+├── .env.example              # Template for your .env
 ├── main.py                   # FastAPI app entry point
 ├── requirements.txt          # Python dependencies
 └── README.md

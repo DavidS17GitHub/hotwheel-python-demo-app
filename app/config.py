@@ -2,6 +2,7 @@
 
 from pydantic_settings import BaseSettings
 from functools import lru_cache
+from sqlalchemy.engine import URL
 
 
 class Settings(BaseSettings):
@@ -21,12 +22,16 @@ class Settings(BaseSettings):
     database_url: str | None = None  # optional full override
 
     @property
-    def db_url(self) -> str:
+    def db_url(self) -> str | URL:
         if self.database_url:
             return self.database_url
-        return (
-            f"postgresql://{self.db_user}:{self.db_password}"
-            f"@{self.db_host}:{self.db_port}/{self.db_name}"
+        return URL.create(
+            "postgresql",
+            username=self.db_user,
+            password=self.db_password,
+            host=self.db_host,
+            port=self.db_port,
+            database=self.db_name,
         )
 
     class Config:

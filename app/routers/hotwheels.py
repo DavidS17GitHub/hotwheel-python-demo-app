@@ -1,15 +1,31 @@
 """API routes for Hot Wheels CRUD operations."""
 
+import logging
+
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, Query
+from sqlalchemy import not_, or_
 from sqlalchemy.orm import Session
 from typing import Optional
 
 from app.database import get_db
 from app.models import HotWheel
-from app.schemas import HotWheelCreate, HotWheelUpdate, HotWheelResponse, HotWheelListResponse
-from app.azure_storage import upload_image
+from app.schemas import HotWheelResponse, HotWheelListResponse
+from app.azure_storage import upload_image, get_image_url, delete_image
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/hotwheels", tags=["Hot Wheels"])
+
+
+def _save_image(image: Optional[UploadFile]) -> Optional[str]:
+    """Upload the submitted image, if any, and return its blob URL."""
+    if not image or not image.filename:
+        return None
+    try:
+        return upload_image(image.file.read(), image.filename, image.content_type or "image/jpeg")
+    except Exception as exc:
+        logger.exception("Image upload failed")
+        raise HTTPException(status_code=502, detail="Image upload to Azure Storage failed") from exc
 
 
 def _model_to_response(hw: HotWheel) -> HotWheelResponse:
@@ -24,7 +40,7 @@ def _model_to_response(hw: HotWheel) -> HotWheelResponse:
         purchase_price=hw.purchase_price,
         current_value=hw.current_value,
         notes=hw.notes,
-        image_url=hw.image_url,
+        image_url=get_image_url(hw.image_url),
         created_at=hw.created_at,
         updated_at=hw.updated_at,
     )
@@ -47,7 +63,8 @@ def list_hotwheels(
             | HotWheel.color.ilike(pattern)
         )
     if treasure_hunt is not None:
-        query = query.filter(HotWheel.treasure_hunt == treasure_hunt)
+        is_hunt = or_(HotWheel.treasure_hunt.is_(True), HotWheel.super_treasure_hunt.is_(True))
+        query = query.filter(is_hunt if treasure_hunt else not_(is_hunt))
 
     items = query.order_by(HotWheel.created_at.desc()).all()
     return HotWheelListResponse(
@@ -79,10 +96,7 @@ def create_hotwheel(
     db: Session = Depends(get_db),
 ):
     """Create a new Hot Wheel entry, optionally with an image."""
-    image_url = None
-    if image and image.filename:
-        data = await image.read()
-        image_url = upload_image(data, image.filename, image.content_type or "image/jpeg")
+    image_url = _save_image(image)
 
     hw = HotWheel(
         model_name=model_name,
@@ -103,51 +117,44 @@ def create_hotwheel(
 
 
 @router.put("/{item_id}", response_model=HotWheelResponse)
-async def update_hotwheel(
+def update_hotwheel(
     item_id: int,
-    model_name: Optional[str] = Form(None),
+    model_name: str = Form(...),
     series: Optional[str] = Form(None),
     year: Optional[int] = Form(None),
     color: Optional[str] = Form(None),
-    treasure_hunt: Optional[bool] = Form(None),
-    super_treasure_hunt: Optional[bool] = Form(None),
+    treasure_hunt: bool = Form(False),
+    super_treasure_hunt: bool = Form(False),
     purchase_price: Optional[float] = Form(None),
     current_value: Optional[float] = Form(None),
     notes: Optional[str] = Form(None),
     image: Optional[UploadFile] = File(None),
     db: Session = Depends(get_db),
 ):
+    """Replace a Hot Wheel's details. The image is kept unless a new one is sent."""
     hw = db.query(HotWheel).filter(HotWheel.id == item_id).first()
     if not hw:
         raise HTTPException(status_code=404, detail="Hot Wheel not found")
 
-    if model_name is not None:
-        hw.model_name = model_name
-    if series is not None:
-        hw.series = series
-    if year is not None:
-        hw.year = year
-    if color is not None:
-        hw.color = color
-    if treasure_hunt is not None:
-        hw.treasure_hunt = treasure_hunt
-    if super_treasure_hunt is not None:
-        hw.super_treasure_hunt = super_treasure_hunt
-    if purchase_price is not None:
-        hw.purchase_price = purchase_price
-    if current_value is not None:
-        hw.current_value = current_value
-    if notes is not None:
-        hw.notes = notes
+    hw.model_name = model_name
+    hw.series = series
+    hw.year = year
+    hw.color = color
+    hw.treasure_hunt = treasure_hunt
+    hw.super_treasure_hunt = super_treasure_hunt
+    hw.purchase_price = purchase_price
+    hw.current_value = current_value
+    hw.notes = notes
 
-    if image and image.filename:
-        data = await image.read()
-        image_url = upload_image(data, image.filename, image.content_type or "image/jpeg")
-        if image_url:
-            hw.image_url = image_url
+    old_image_url = None
+    new_image_url = _save_image(image)
+    if new_image_url:
+        old_image_url, hw.image_url = hw.image_url, new_image_url
 
     db.commit()
     db.refresh(hw)
+    if old_image_url:
+        delete_image(old_image_url)
     return _model_to_response(hw)
 
 
@@ -156,6 +163,9 @@ def delete_hotwheel(item_id: int, db: Session = Depends(get_db)):
     hw = db.query(HotWheel).filter(HotWheel.id == item_id).first()
     if not hw:
         raise HTTPException(status_code=404, detail="Hot Wheel not found")
+    name, image_url = hw.model_name, hw.image_url
     db.delete(hw)
     db.commit()
-    return {"message": f"Hot Wheel '{hw.model_name}' deleted successfully"}
+    if image_url:
+        delete_image(image_url)
+    return {"message": f"Hot Wheel '{name}' deleted successfully"}

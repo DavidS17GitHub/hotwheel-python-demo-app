@@ -35,6 +35,24 @@ async function loadHotWheels() {
     }
 }
 
+function escapeHtml(value) {
+    return String(value).replace(/[&<>"']/g, c => (
+        { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
+    ));
+}
+
+// Color is free text, so only apply it when it is a valid CSS color
+function colorBadge(color) {
+    let attrs = 'class="badge bg-secondary"';
+    if (CSS.supports('color', color)) {
+        const ctx = document.createElement('canvas').getContext('2d');
+        ctx.fillStyle = color; // normalizes names like "yellow" to #rrggbb
+        const text = isLightColor(ctx.fillStyle) ? '#000' : '#fff';
+        attrs = `class="badge" style="background-color: ${ctx.fillStyle}; color: ${text};"`;
+    }
+    return `<span ${attrs}>${escapeHtml(color)}</span>`;
+}
+
 function renderCars(items) {
     const grid = document.getElementById('carsGrid');
 
@@ -62,25 +80,25 @@ function renderCars(items) {
                     <button class="btn btn-sm btn-outline-info me-1" onclick="editCar(${item.id})" title="Edit">
                         <i class="bi bi-pencil"></i>
                     </button>
-                    <button class="btn btn-sm btn-outline-danger" onclick="confirmDelete(${item.id}, '${item.model_name.replace(/'/g, "\\'")}')" title="Delete">
+                    <button class="btn btn-sm btn-outline-danger" data-name="${escapeHtml(item.model_name)}" onclick="confirmDelete(${item.id}, this.dataset.name)" title="Delete">
                         <i class="bi bi-trash"></i>
                     </button>
                 </div>
                 ${item.image_url
-                    ? `<img src="${item.image_url}" class="card-img-top" alt="${item.model_name}" style="cursor: pointer;" onclick="showImage('${item.image_url}')">`
+                    ? `<img src="${escapeHtml(item.image_url)}" class="card-img-top" alt="${escapeHtml(item.model_name)}" style="cursor: pointer;" onclick="showImage(this.src)">`
                     : `<div class="card-img-top placeholder-img"><i class="bi bi-car-front-fill"></i></div>`
                 }
                 <div class="card-body">
-                    <h5 class="card-title text-warning mb-1">${item.model_name}</h5>
-                    ${item.series ? `<p class="card-text text-muted small mb-1">${item.series}</p>` : ''}
+                    <h5 class="card-title text-warning mb-1">${escapeHtml(item.model_name)}</h5>
+                    ${item.series ? `<p class="card-text text-muted small mb-1">${escapeHtml(item.series)}</p>` : ''}
                     <div class="d-flex justify-content-between align-items-center mt-2">
                         <div>
                             ${item.year ? `<span class="badge bg-secondary me-1">${item.year}</span>` : ''}
-                            ${item.color ? `<span class="badge" style="background-color: ${item.color}; color: ${isLightColor(item.color) ? '#000' : '#fff'};">${item.color}</span>` : ''}
+                            ${item.color ? colorBadge(item.color) : ''}
                         </div>
-                        ${item.current_value ? `<span class="text-success fw-bold">$${item.current_value.toFixed(2)}</span>` : ''}
+                        ${item.current_value != null ? `<span class="text-success fw-bold">$${item.current_value.toFixed(2)}</span>` : ''}
                     </div>
-                    ${item.notes ? `<p class="card-text small text-muted mt-2 mb-0"><i class="bi bi-chat-dots"></i> ${item.notes}</p>` : ''}
+                    ${item.notes ? `<p class="card-text small text-muted mt-2 mb-0"><i class="bi bi-chat-dots"></i> ${escapeHtml(item.notes)}</p>` : ''}
                 </div>
             </div>
         </div>
@@ -106,10 +124,18 @@ function isLightColor(hex) {
 
 // === CRUD Operations ===
 
+// The API rejects "" for numeric fields, so leave blank inputs out of the request
+function removeEmptyFields(formData) {
+    for (const [key, value] of [...formData]) {
+        if (value === '') formData.delete(key);
+    }
+    return formData;
+}
+
 async function createCar(formData) {
     const res = await fetch(API_BASE, {
         method: 'POST',
-        body: formData
+        body: removeEmptyFields(formData)
     });
     if (!res.ok) throw new Error(`Create failed: ${res.status}`);
     return res.json();
@@ -118,7 +144,7 @@ async function createCar(formData) {
 async function updateCar(id, formData) {
     const res = await fetch(`${API_BASE}/${id}`, {
         method: 'PUT',
-        body: formData
+        body: removeEmptyFields(formData)
     });
     if (!res.ok) throw new Error(`Update failed: ${res.status}`);
     return res.json();
@@ -184,18 +210,19 @@ function setupFormListeners() {
 async function editCar(id) {
     try {
         const car = await getCar(id);
+        document.getElementById('editForm').reset();
         document.getElementById('editId').value = car.id;
         document.getElementById('editModelName').value = car.model_name || '';
         document.getElementById('editSeries').value = car.series || '';
         document.getElementById('editYear').value = car.year || '';
         document.getElementById('editColor').value = car.color || '';
-        document.getElementById('editPrice').value = car.purchase_price || '';
+        document.getElementById('editPrice').value = car.purchase_price ?? '';
         document.getElementById('editTH').checked = car.treasure_hunt || false;
         document.getElementById('editSuper').checked = car.super_treasure_hunt || false;
-        document.getElementById('editValue').value = car.current_value || '';
+        document.getElementById('editValue').value = car.current_value ?? '';
         document.getElementById('editNotes').value = car.notes || '';
 
-        new bootstrap.Modal(document.getElementById('editModal')).show();
+        bootstrap.Modal.getOrCreateInstance(document.getElementById('editModal')).show();
     } catch (err) {
         alert('Error loading car details: ' + err.message);
     }
@@ -204,10 +231,10 @@ async function editCar(id) {
 function confirmDelete(id, name) {
     document.getElementById('deleteName').textContent = name;
     document.getElementById('confirmDelete').dataset.carId = id;
-    new bootstrap.Modal(document.getElementById('deleteModal')).show();
+    bootstrap.Modal.getOrCreateInstance(document.getElementById('deleteModal')).show();
 }
 
 function showImage(url) {
     document.getElementById('fullImage').src = url;
-    new bootstrap.Modal(document.getElementById('imageModal')).show();
+    bootstrap.Modal.getOrCreateInstance(document.getElementById('imageModal')).show();
 }
