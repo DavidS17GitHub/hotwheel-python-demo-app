@@ -19,6 +19,8 @@ async function loadHotWheels() {
 
     try {
         const res = await fetch(url);
+        const instance = res.headers.get('X-Instance-Name');
+        if (instance) document.getElementById('instanceName').textContent = instance;
         const data = await res.json();
         renderCars(data.items);
         updateStats(data.items);

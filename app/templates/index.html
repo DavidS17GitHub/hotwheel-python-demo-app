@@ -18,7 +18,12 @@
                 <span class="navbar-toggler-icon"></span>
             </button>
             <div class="collapse navbar-collapse" id="navbarNav">
-                <ul class="navbar-nav ms-auto">
+                <ul class="navbar-nav ms-auto align-items-lg-center">
+                    <li class="nav-item me-lg-3">
+                        <span class="badge border border-info text-info" title="Instance that served the latest request">
+                            <i class="bi bi-hdd-network"></i> <span id="instanceName">{{ instance_name }}</span>
+                        </span>
+                    </li>
                     <li class="nav-item">
                         <a class="nav-link active" href="/"><i class="bi bi-collection"></i> My Collection</a>
                     </li>

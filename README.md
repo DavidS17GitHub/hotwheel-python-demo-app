@@ -117,12 +117,23 @@ Open **http://localhost:8000** (interactive API docs are at `/docs`). Tables are
 
 This is a demo: it has no authentication, so don't expose it publicly as is.
 
+## Running multiple instances
+
+The app keeps no user state in the process, so you can run it behind a load balancer.
+
+- **Same settings everywhere:** all instances must use the same database and storage account, and the database firewall must allow each of them.
+- **Listen on all interfaces** on VMs: `uvicorn main:app --host 0.0.0.0 --port 8000`
+- **Health probe:** HTTP `GET /health` (port 8000 with the command above). It returns 503 when the instance cannot reach the database.
+- **Seeing the balancing:** the navbar shows which instance served the latest list request, and every response has an `X-Instance-Name` header. A browser tends to reuse its connection, so repeated calls such as `curl http://<load-balancer-ip>:<port>/health` show the spread better.
+- **App Service:** turn off session affinity (ARR affinity), otherwise your browser stays on one instance.
+- **Database connections:** each app process opens at most `DB_POOL_SIZE` + `DB_MAX_OVERFLOW` (default 5). Keep that, multiplied by the number of processes, within your database's connection limit.
+
 ## API Endpoints
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | `GET` | `/` | Web UI (Hot Wheels collection page) |
-| `GET` | `/health` | Health check |
+| `GET` | `/health` | Health probe (503 if the database is unreachable) |
 | `GET` | `/api/hotwheels` | List all cars (supports `?search=` and `?treasure_hunt=`; `true` includes Super Treasure Hunts) |
 | `GET` | `/api/hotwheels/{id}` | Get a single car |
 | `POST` | `/api/hotwheels` | Create a new car (multipart form) |

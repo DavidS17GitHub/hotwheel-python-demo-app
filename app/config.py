@@ -13,11 +13,16 @@ class Settings(BaseSettings):
     db_user: str = "postgres"
     db_password: str = ""
 
+    # Connection pool, per app process (keep small when running many instances)
+    db_pool_size: int = 3
+    db_max_overflow: int = 2
+
     # Azure Blob Storage
     azure_storage_connection_string: str = ""
     azure_storage_container_name: str = "hotwheels-images"
 
     # App
+    instance_name: str = ""  # shown in the UI; defaults to the hostname
     secret_key: str = "change-me-in-production"
     database_url: str | None = None  # optional full override
 
